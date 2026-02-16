@@ -1,0 +1,196 @@
+<script>
+/* ==================== STATE ==================== */
+const state = {
+    eaActive: false,
+    balance: 15.00,
+    equity: 15.00,
+    peakBalance: 15.00,
+    initialBalance: 15.00,
+    totalProfit: 0,
+    todayProfit: 0,
+    trades: [],
+    wins: 0,
+    losses: 0,
+    todayTrades: 0,
+    maxDailyTrades: 5,
+    lotSize: 0.01,
+    stopLossPips: 15,
+    takeProfitPips: 25,
+    pair: "XAUUSD",
+    currentPrice: 2000.00,
+    pipValue: 0.10, // realistic for 0.01 lot gold
+    lastTradeTime: null,
+    currentDay: new Date().getDate()
+};
+
+/* ==================== SETTINGS ==================== */
+const settings = {
+    minTimeBetweenTrades: 120000,
+    rsiOverbought: 70,
+    rsiOversold: 30
+};
+
+/* ==================== UTILITIES ==================== */
+function formatMoney(v){ return "$" + v.toFixed(2); }
+function formatTime(d){
+    return d.toLocaleTimeString("en-US",{hour:"2-digit",minute:"2-digit",second:"2-digit"});
+}
+
+/* ==================== PRICE ==================== */
+const priceHistory = [state.currentPrice];
+
+function simulatePrice(){
+    const change = (Math.random()-0.5) * 4;
+    state.currentPrice += change;
+    priceHistory.push(state.currentPrice);
+    if(priceHistory.length > 100) priceHistory.shift();
+}
+
+/* ==================== RSI ==================== */
+function calculateRSI(prices, period=14){
+    if(prices.length < period+1) return 50;
+
+    let gains = 0, losses = 0;
+    for(let i=prices.length-period;i<prices.length;i++){
+        const diff = prices[i] - prices[i-1];
+        if(diff > 0) gains += diff;
+        else losses += Math.abs(diff);
+    }
+
+    if(losses === 0) return 100;
+    const rs = gains/losses;
+    return 100 - (100/(1+rs));
+}
+
+/* ==================== SIGNAL ==================== */
+function generateSignal(){
+    if(state.todayTrades >= state.maxDailyTrades) return null;
+
+    if(state.lastTradeTime &&
+       Date.now() - state.lastTradeTime < settings.minTimeBetweenTrades)
+        return null;
+
+    if(priceHistory.length < 20) return null;
+
+    const rsi = calculateRSI(priceHistory);
+
+    if(rsi < settings.rsiOversold) return "buy";
+    if(rsi > settings.rsiOverbought) return "sell";
+
+    return null;
+}
+
+/* ==================== TRADE ==================== */
+function executeTrade(type){
+    const entry = state.currentPrice;
+    const entryTime = new Date();
+
+    const isWin = Math.random() < 0.48; // realistic win rate
+    const pips = isWin ? state.takeProfitPips : -state.stopLossPips;
+
+    const profit = pips * state.pipValue;
+
+    state.balance += profit;
+    state.totalProfit += profit;
+    state.todayProfit += profit;
+    state.todayTrades++;
+    state.equity = state.balance;
+
+    if(state.balance > state.peakBalance)
+        state.peakBalance = state.balance;
+
+    if(profit > 0) state.wins++;
+    else state.losses++;
+
+    state.trades.unshift({
+        time: formatTime(entryTime),
+        pair: state.pair,
+        type,
+        entry: entry.toFixed(2),
+        exit: (entry + pips).toFixed(2),
+        pips,
+        profit
+    });
+
+    if(state.trades.length > 20) state.trades.pop();
+
+    state.lastTradeTime = Date.now();
+
+    updateUI();
+}
+
+/* ==================== DAILY RESET ==================== */
+function checkDailyReset(){
+    const today = new Date().getDate();
+    if(today !== state.currentDay){
+        state.todayTrades = 0;
+        state.todayProfit = 0;
+        state.currentDay = today;
+    }
+}
+
+/* ==================== EA CONTROL ==================== */
+let eaInterval;
+
+function toggleEA(){
+    state.eaActive = !state.eaActive;
+    document.getElementById("eaToggle").classList.toggle("active");
+
+    if(state.eaActive){
+        eaInterval = setInterval(()=>{
+            checkDailyReset();
+            simulatePrice();
+            const signal = generateSignal();
+            if(signal) executeTrade(signal);
+        },3000);
+    }else{
+        clearInterval(eaInterval);
+    }
+}
+
+/* ==================== UI ==================== */
+function updateUI(){
+    document.getElementById("balance").textContent = formatMoney(state.balance);
+    document.getElementById("totalProfit").textContent = formatMoney(state.totalProfit);
+    document.getElementById("todayPnl").textContent = formatMoney(state.todayProfit);
+
+    const totalTrades = state.wins + state.losses;
+    const winRate = totalTrades>0 ? ((state.wins/totalTrades)*100).toFixed(1) : 0;
+
+    document.getElementById("winRate").textContent = winRate + "%";
+    document.getElementById("wins").textContent = state.wins;
+    document.getElementById("losses").textContent = state.losses;
+    document.getElementById("totalTrades").textContent = totalTrades;
+    document.getElementById("todayTrades").textContent = state.todayTrades;
+
+    const drawdown = ((state.peakBalance - state.balance) /
+                     state.peakBalance * 100).toFixed(1);
+
+    document.getElementById("statusDrawdown").textContent = drawdown + "%";
+
+    renderTrades();
+}
+
+function renderTrades(){
+    const body = document.getElementById("tradesBody");
+    if(state.trades.length === 0){
+        body.innerHTML = `<tr><td colspan="7"
+        style="text-align:center;padding:40px;">No trades yet.</td></tr>`;
+        return;
+    }
+
+    body.innerHTML = state.trades.map(t=>`
+        <tr>
+        <td>${t.time}</td>
+        <td>${t.pair}</td>
+        <td>${t.type}</td>
+        <td>${t.entry}</td>
+        <td>${t.exit}</td>
+        <td>${t.pips}</td>
+        <td>${formatMoney(t.profit)}</td>
+        </tr>
+    `).join("");
+}
+
+window.addEventListener("load", updateUI);
+</script>
